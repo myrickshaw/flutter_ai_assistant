@@ -3,7 +3,7 @@ description: >-
   Drop-in AI assistant for Flutter apps. Reads UI via Semantics tree, executes
   multi-step tasks autonomously, and supports Gemini (Firebase AI Logic),
   Claude, and OpenAI.
-version: 0.2.0
+version: 0.2.1
 repository: https://github.com/myrickshaw/flutter_ai_assistant
 
 topics:

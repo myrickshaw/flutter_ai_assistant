@@ -124,6 +124,7 @@ The assistant doesn't use hardcoded screen coordinates or widget keys. It reads 
 - **Verification Passes** — after the agent says "done", the system re-checks the screen to catch premature completion
 - **Max Iterations** — hard cap on agent loop steps to prevent runaway execution
 - **Processing Timeout** — 3-minute safety timeout on active processing
+- **Redaction Hook** — mask phone numbers, addresses and other personal data in what the app sends the model (`redactor`)
 
 ---
 
@@ -133,7 +134,7 @@ The assistant doesn't use hardcoded screen coordinates or widget keys. It reads 
 
 ```yaml
 dependencies:
-  flutter_ai_assistant: ^0.2.0
+  flutter_ai_assistant: ^0.2.1
   firebase_core: ^4.3.0
   firebase_ai: ^3.11.0
   # Optional but strongly recommended for production:
@@ -312,7 +313,14 @@ Every aspect of the assistant is configurable through `AiAssistantConfig`:
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `enableScreenshots` | `bool` | `false` | Capture screen images for multimodal LLM context |
-| `enableLogging` | `bool` | `false` | Write debug logs via `dart:developer` |
+| `enableLogging` | `bool` | `false` | Write debug logs via `dart:developer`, including what is sent to the model (after redaction) |
+
+### Privacy
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `redactor` | `AiRedactor?` | `null` | Masks sensitive spans in the screen, app state, routes and tool results before they reach the model |
+| `redactUserMessages` | `bool` | `false` | Also run `redactor` on what the user types or says |
 
 ### Analytics
 
@@ -504,6 +512,19 @@ ExcludeSemantics(
 ```
 
 The assistant only sees what's in the Semantics tree — excluded subtrees are invisible to it.
+
+For data the assistant may read but the model shouldn't receive verbatim (phone numbers, addresses), pass a `redactor`. It runs on the rendered screen, the `globalContextProvider` values, the route names and every tool result before they are sent:
+
+```dart
+final phone = RegExp(r'(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)');
+
+AiAssistantConfig(
+  provider: provider,
+  redactor: (text) => text.replaceAll(phone, '<phone>'),
+)
+```
+
+It receives whole blocks of text, often a full screen, so replace spans and leave the rest of the text as it is. What the user types or says is passed through only with `redactUserMessages: true`. Screenshots are images and are never redacted, so leave `enableScreenshots` off if a screen shows data the model must not see.
 
 ### Domain Instructions
 

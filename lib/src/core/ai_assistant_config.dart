@@ -142,7 +142,30 @@ class AiAssistantConfig {
   /// and other content that the semantics tree cannot capture.
   ///
   /// Increases API payload by ~100-200KB per iteration. Default: false.
+  ///
+  /// Screenshots are images, so [redactor] cannot mask them.
   final bool enableScreenshots;
+
+  /// Optional: masks sensitive text before the agent sends it to the model.
+  ///
+  /// The agent passes it everything it takes from the running app: the
+  /// rendered screen, the [globalContextProvider] values, the current route
+  /// and navigation stack, and every tool result, built-in or custom. Each
+  /// call gets a whole block of text, often a full multi-line screen, and a
+  /// block may come back through after it was already redacted. So replace
+  /// the sensitive spans (`<phone>`, `<address>`) and return the rest as it
+  /// was, rather than deciding about the input as a whole.
+  ///
+  /// The developer-written prompt parts ([appPurpose], [fewShotExamples],
+  /// [domainInstructions], the manifest) are sent as written. The user's own
+  /// messages go through it only when [redactUserMessages] is true.
+  final AiRedactor? redactor;
+
+  /// Whether [redactor] also runs on what the user types or says, including
+  /// their answers when the agent asks them something. Default: false, so a
+  /// phone number or address the user dictates reaches the model as said and
+  /// the agent can still enter it into the app.
+  final bool redactUserMessages;
 
   /// Extra bottom padding for the floating action button, in logical pixels.
   ///
@@ -295,6 +318,8 @@ class AiAssistantConfig {
     this.appPurpose,
     this.fewShotExamples = const [],
     this.enableScreenshots = false,
+    this.redactor,
+    this.redactUserMessages = false,
     this.preferredLocales = const ['en_US'],
     this.enableTts = true,
     this.enableHaptics = true,
