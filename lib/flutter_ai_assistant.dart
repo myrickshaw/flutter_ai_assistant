@@ -46,7 +46,7 @@ export 'src/models/chat_content.dart';
 export 'src/models/chat_message.dart';
 
 // Agent (public types for config callbacks)
-export 'src/llm/react_agent.dart' show AgentResponse;
+export 'src/llm/react_agent.dart' show AgentResponse, AiRedactor;
 
 // Manifest (build-time app context)
 export 'src/manifest/manifest.dart';

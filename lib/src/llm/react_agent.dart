@@ -21,6 +21,11 @@ typedef OnToolComplete =
       ToolResult result,
     );
 
+/// Masks sensitive spans in text before the agent sends it to the model.
+///
+/// See [AiAssistantConfig.redactor] for what it receives.
+typedef AiRedactor = String Function(String text);
+
 /// Callback for when the LLM emits reasoning/status text alongside tool calls.
 /// This text is shown to the user as progressive status in the action feed.
 typedef OnThought = void Function(String thought);
@@ -84,6 +89,17 @@ class ReactAgent {
   /// intermediate step instead of completing the full flow).
   final int maxVerificationAttempts;
 
+  /// Masks sensitive spans in the screen, app state and tool results before
+  /// they reach the model. See [AiAssistantConfig.redactor].
+  final AiRedactor? redactor;
+
+  /// Whether [redactor] also runs on the user's own messages. See
+  /// [AiAssistantConfig.redactUserMessages].
+  final bool redactUserMessages;
+
+  final Expando<bool> _loggedMessages = Expando();
+  String? _lastLoggedAppContext;
+
   ReactAgent({
     required this.provider,
     required this.toolRegistry,
@@ -96,7 +112,13 @@ class ReactAgent {
     this.fewShotExamples = const [],
     this.domainInstructions,
     this.maxVerificationAttempts = 2,
+    this.redactor,
+    this.redactUserMessages = false,
   });
+
+  String _redact(String text) => redactor?.call(text) ?? text;
+
+  String _redactUser(String text) => redactUserMessages ? _redact(text) : text;
 
   /// Process a user message through the ReAct loop.
   ///
@@ -124,7 +146,8 @@ class ReactAgent {
       onEvent?.call(AiEvent.now(type, props));
     }
 
-    memory.addUserMessage(userMessage);
+    final userText = _redactUser(userMessage);
+    memory.addUserMessage(userText);
     final executedActions = <AgentAction>[];
     int consecutiveEmptyResponses = 0;
     int verificationAttempts = 0;
@@ -174,7 +197,7 @@ class ReactAgent {
             .join(' → ');
         memory.addUserMessage(
           '[SYSTEM — PROGRESS CHECK]\n'
-          'Original request: "$userMessage"\n'
+          'Original request: "$userText"\n'
           'Actions so far: $actionSummary\n'
           'Continue toward the ORIGINAL goal. Do not stop at intermediate steps.',
         );
@@ -191,7 +214,9 @@ class ReactAgent {
       // Rebuild context each iteration so the LLM sees fresh screen state
       // after actions (navigation, taps, scrolls) change the UI.
       final context = await contextBuilder();
-      final systemPrompt = systemPromptOverride ?? _buildSystemPrompt(context);
+      final appContext = _redact(_buildAppContext(context));
+      final systemPrompt =
+          systemPromptOverride ?? _buildSystemPrompt(context, appContext);
       if (i == 0) {
         AiLogger.log(
           'System prompt length: ${systemPrompt.length} chars, '
@@ -208,6 +233,10 @@ class ReactAgent {
       final messagesWithScreenshot = screenshot != null
           ? _injectScreenshot(messages, screenshot)
           : messages;
+      _logOutgoing(
+        systemPromptOverride == null ? appContext : null,
+        messagesWithScreenshot,
+      );
 
       AiLogger.log(
         'Sending ${messages.length} messages '
@@ -348,7 +377,7 @@ class ReactAgent {
           memory.addUserMessage(
             '[SYSTEM — CONTINUE]\n'
             'Your ask_user was blocked because the user already told you what to do. '
-            'The original request was: "$userMessage"\n'
+            'The original request was: "$userText"\n'
             'DO NOT ask again. Just CONTINUE executing the task. '
             'Call get_screen_content to see the current screen, then take the next action.',
           );
@@ -425,7 +454,7 @@ class ReactAgent {
           memory.addAssistantMessage(text);
 
           final verifyCtx = await contextBuilder();
-          final screenNow = verifyCtx.screenContext.toPromptString();
+          final screenNow = _redact(verifyCtx.screenContext.toPromptString());
 
           // Detect if this was a detail-info query but the agent never
           // SUCCESSFULLY tapped into a detail screen (only navigated + read list view).
@@ -442,7 +471,7 @@ class ReactAgent {
 
           final verifyMsg = StringBuffer(
             '[SYSTEM — FINAL CHECK]\n'
-            'The user asked: "$userMessage"\n\n'
+            'The user asked: "$userText"\n\n'
             'Look at the CURRENT SCREEN below and answer the user\'s question FRESH. '
             'Ignore your previous draft — write a completely new response based on what you see NOW.\n\n'
             'INSTRUCTIONS:\n'
@@ -568,7 +597,7 @@ class ReactAgent {
             memory.addToolResult(
               toolCall.id,
               '{"blocked": true, "reason": "SYSTEM: The user ALREADY specified the quantity '
-              'in their message: \\"$userMessage\\". Extract the number from their message '
+              'in their message: \\"$userText\\". Extract the number from their message '
               'and use it. Do NOT ask again."}',
             );
             lastActionWasBlockedAskUser = true;
@@ -625,7 +654,13 @@ class ReactAgent {
         );
         onToolComplete?.call(toolCall.name, toolCall.arguments, result);
 
-        memory.addToolResult(toolCall.id, result.toPromptString());
+        final resultText = result.toPromptString();
+        memory.addToolResult(
+          toolCall.id,
+          toolCall.name == 'ask_user'
+              ? _redactUser(resultText)
+              : _redact(resultText),
+        );
 
         executedActions.add(
           AgentAction(
@@ -1075,6 +1110,26 @@ class ReactAgent {
     ];
   }
 
+  void _logOutgoing(String? appContext, List<LlmMessage> messages) {
+    if (!AiLogger.isEnabled) return;
+    if (appContext != null && appContext != _lastLoggedAppContext) {
+      _lastLoggedAppContext = appContext;
+      AiLogger.log('App context sent:\n$appContext', tag: 'Prompt');
+    }
+    for (final message in messages) {
+      if (_loggedMessages[message] ?? false) continue;
+      _loggedMessages[message] = true;
+      final calls = message.toolCalls
+          ?.map((c) => '${c.name}(${c.arguments})')
+          .join(', ');
+      AiLogger.log(
+        '${message.role.name} sent: ${message.content ?? ''}'
+        '${calls != null ? ' [calls: $calls]' : ''}',
+        tag: 'Prompt',
+      );
+    }
+  }
+
   /// Build the system prompt with full app context.
   ///
   /// Structure:
@@ -1083,7 +1138,7 @@ class ReactAgent {
   /// 3. Few-shot examples
   /// 4. App context (manifest, routes, screen detail)
   /// 5. Live UI
-  String _buildSystemPrompt(AppContextSnapshot context) {
+  String _buildSystemPrompt(AppContextSnapshot context, String appContext) {
     final buffer = StringBuffer();
     final manifest = context.appManifest;
 
@@ -1444,6 +1499,14 @@ class ReactAgent {
       );
       buffer.writeln();
     }
+
+    buffer.write(appContext);
+    return buffer.toString();
+  }
+
+  String _buildAppContext(AppContextSnapshot context) {
+    final buffer = StringBuffer();
+    final manifest = context.appManifest;
 
     // ── Section 4: App Context ──
 

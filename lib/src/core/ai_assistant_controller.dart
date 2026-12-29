@@ -298,6 +298,8 @@ class AiAssistantController extends ChangeNotifier {
       fewShotExamples: _config.fewShotExamples,
       domainInstructions: _config.domainInstructions,
       maxVerificationAttempts: _config.maxVerificationAttempts,
+      redactor: _config.redactor,
+      redactUserMessages: _config.redactUserMessages,
     );
 
     // 5. Voice services (lazy-initialized on first use).

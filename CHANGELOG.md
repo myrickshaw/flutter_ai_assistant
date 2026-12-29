@@ -1,3 +1,25 @@
+## 0.2.1
+
+### Added
+
+- **`AiAssistantConfig.redactor`**: an optional `String Function(String)`
+  that masks sensitive text before the agent sends it to the model. It runs
+  on everything the agent takes from the running app: the rendered screen
+  (in the system prompt and in the post-completion check), the
+  `globalContextProvider` values, the current route and navigation stack,
+  and every tool result, built-in or custom, including errors. It gets
+  whole blocks of text, so it should replace sensitive spans rather than
+  judge the input as a whole. Developer-written prompt parts (`appPurpose`,
+  `fewShotExamples`, `domainInstructions`, the manifest) are sent as
+  written, and screenshots are not redacted.
+- **`AiAssistantConfig.redactUserMessages`** (default `false`): also run the
+  redactor on what the user types or says, including their `ask_user`
+  answers. Off by default so a phone number or address the user dictates
+  still reaches the model and can be entered into the app.
+- With `enableLogging` on, the agent now logs the app context and each new
+  message it sends to the model (after redaction) under the `[Prompt]` tag,
+  so you can check exactly what leaves the device.
+
 ## 0.2.0
 
 ### Added
